@@ -1,0 +1,5 @@
+/target/
+*.wasm
+Cargo.lock
+tests/integration/*.log
+tests/integration/mock_requests.jsonl

@@ -1,0 +1,11 @@
+# Pin the toolchain for this crate.
+#
+# The router (v0.1.17) embeds wasmtime-wasi 36, whose p2 world provides
+# wasi:cli/imports@0.2.6. Toolchains whose wasip2 std emits newer wasi:cli
+# versions (e.g. rustc 1.100 emits @0.2.12) produce components that fail to
+# instantiate in the router's linker ("a matching implementation was not
+# found"). 1.95.0 emits @0.2.6 and instantiates cleanly. Bump only together
+# with a router wasmtime upgrade.
+[toolchain]
+channel = "1.95.0"
+targets = ["wasm32-wasip2"]

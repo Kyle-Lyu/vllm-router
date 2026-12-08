@@ -1,0 +1,76 @@
+# Dockerfile for vllm-router + thinking_decision wasm plugin
+# (feat/thinking-wasm-plugin branch; router src/ is untouched v0.1.17).
+#
+# Build from the repo root:
+#   docker build -f docker/Dockerfile.thinking-router -t vllm-router-thinking:<tag> .
+#
+# The plugin wasm MUST be built with the toolchain pinned in
+# tools/thinking_plugin/rust-toolchain.toml (1.95.0): the router embeds
+# wasmtime-wasi 36, whose p2 world provides wasi:cli/imports@0.2.6.
+# Components emitted by newer toolchains (e.g. rustc 1.100 -> wasi:cli@0.2.12)
+# fail to instantiate in the router's linker. Bump the pin only together with
+# a router wasmtime upgrade.
+
+# ---- Stage 1: plugin wasm component (pinned toolchain) ----
+FROM rust:1.95.0-slim-bookworm AS plugin-builder
+
+RUN rustup target add wasm32-wasip2
+
+# Preserve the crate's relative layout: lib.rs references ../../wit
+WORKDIR /build
+COPY wit ./wit
+COPY tools/thinking_plugin ./tools/thinking_plugin
+
+RUN cargo build --release --target wasm32-wasip2 \
+    --manifest-path tools/thinking_plugin/Cargo.toml
+
+# ---- Stage 2: router binary (official builder stage, unchanged) ----
+FROM rustlang/rust:nightly-bookworm AS rust-builder
+
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    pkg-config \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy Rust source files (wit/ is required by wasmtime bindgen in wasm_middleware)
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY wit ./wit
+
+RUN cargo build --release
+
+# ---- Stage 3: runtime ----
+FROM python:3.12-slim-bookworm
+
+RUN apt-get update && apt-get upgrade -y && apt-get install -y \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY --from=rust-builder /app/target/release/vllm-router /usr/local/bin/vllm-router
+RUN chmod +x /usr/local/bin/vllm-router
+
+# The thinking-decision plugin component. Enabled by default via CMD below;
+# deployers passing their own args must add:
+#   --wasm-middleware=/opt/thinking-plugin/thinking_decision.component.wasm
+COPY --from=plugin-builder \
+    /build/tools/thinking_plugin/target/wasm32-wasip2/release/thinking_decision.wasm \
+    /opt/thinking-plugin/thinking_decision.component.wasm
+
+COPY py_src ./py_src
+COPY pyproject.toml ./
+COPY README.md ./
+
+RUN pip3 install --no-cache-dir requests \
+    && pip3 uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip
+
+EXPOSE 8080
+EXPOSE 29000
+
+CMD ["vllm-router", "--host", "0.0.0.0", "--port", "8080", \
+     "--wasm-middleware", "/opt/thinking-plugin/thinking_decision.component.wasm"]
