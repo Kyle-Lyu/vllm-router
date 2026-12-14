@@ -15,7 +15,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = os.environ.get("MOCK_LOG", "mock_requests.jsonl")
-RECORDED_HEADERS = ("x-thinking-decision", "content-type")
+RECORDED_HEADERS = ("x-thinking-decision", "x-system-only-compat", "content-type")
 
 
 class Handler(BaseHTTPRequestHandler):

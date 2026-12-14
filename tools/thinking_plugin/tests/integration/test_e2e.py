@@ -132,10 +132,11 @@ def wait_http(url, timeout=120):
     return False
 
 
-def post(url, data, raw=False):
+def post(url, data, extra_headers=None):
     body = data if isinstance(data, bytes) else json.dumps(data).encode()
-    req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    headers = {"Content-Type": "application/json"}
+    headers.update(extra_headers or {})
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
             return r.status, r.read()
@@ -207,14 +208,28 @@ def main():
         if no_msg_status >= 500:
             failures.append(f"no_messages: router 5xx ({no_msg_status}): {no_msg_resp[:200]!r}")
 
+        # requirement 2: system-only compatibility (injection + switch header)
+        sys_only_body = {"model": "mock-model", "messages": [
+            {"role": "system", "content": "你是相关性筛选器，请判断相关性。"}]}
+        so_status, so_resp = post(url, sys_only_body)
+        if so_status != 200:
+            failures.append(f"system_only: router status {so_status}: {so_resp[:200]!r}")
+        soff_status, soff_resp = post(
+            url, sys_only_body, extra_headers={"x-system-only-compat": "off"})
+        if soff_status != 200:
+            failures.append(
+                f"system_only_switch_off: router status {soff_status}: {soff_resp[:200]!r}")
+
         # verify what the backend actually received, in request order
         time.sleep(0.5)
         with open(MOCK_LOG, encoding="utf-8") as f:
             records = [json.loads(line) for line in f if line.strip()]
 
         forwarded = [r for r in records if r["path"] == "/v1/chat/completions"]
-        if len(forwarded) < len(CASES):
-            failures.append(f"backend saw {len(forwarded)} forwarded chat requests, expected >= {len(CASES)}")
+        if len(forwarded) < len(CASES) + 2:
+            failures.append(
+                f"backend saw {len(forwarded)} forwarded chat requests, "
+                f"expected >= {len(CASES) + 2}")
 
         for (name, _body, want_thinking, want_header), rec in zip(
                 [c for c in CASES], forwarded):
@@ -229,11 +244,40 @@ def main():
             got_header = rec["headers"].get("x-thinking-decision")
             if got_header != want_header:
                 failures.append(f"{name}: header {got_header!r} != {want_header!r}")
+            if "x-system-only-compat" in rec["headers"]:
+                failures.append(f"{name}: unexpected compat header on a normal request")
             if name == "forced_override_of_client_value" and kwargs.get("foo") != 1:
                 failures.append("forced_override: sibling kwarg 'foo' was dropped")
             if name == "other_fields_preserved":
                 if got_body.get("temperature") != 0.42 or got_body.get("max_tokens") != 77:
                     failures.append(f"other_fields: temperature/max_tokens not preserved: {got_body}")
+
+        # verify requirement 2 records (sent after the main cases, in order)
+        so_recs = forwarded[len(CASES):]
+        if len(so_recs) < 2:
+            failures.append(f"system-only records missing: saw {len(so_recs)}, expected 2")
+        else:
+            rec, rec_off = so_recs[0], so_recs[1]
+            msgs = (rec.get("body") or {}).get("messages") or []
+            if len(msgs) != 2 or msgs[1] != {"role": "user", "content": ""}:
+                failures.append(f"system_only: empty user turn not appended: {msgs}")
+            if rec["headers"].get("x-system-only-compat") != "injected":
+                failures.append(
+                    f"system_only: compat header {rec['headers'].get('x-system-only-compat')!r} != 'injected'")
+            if rec["headers"].get("x-thinking-decision") != "relevance_filter|on":
+                failures.append(
+                    f"system_only: decision header {rec['headers'].get('x-thinking-decision')!r}")
+            if ((rec.get("body") or {}).get("chat_template_kwargs") or {}).get("enable_thinking") is not True:
+                failures.append("system_only: enable_thinking not true")
+            msgs_off = (rec_off.get("body") or {}).get("messages") or []
+            if len(msgs_off) != 1:
+                failures.append(f"system_only_switch_off: injection not skipped: {msgs_off}")
+            # the client's own `x-system-only-compat: off` header is forwarded
+            # untouched; what must NOT happen is the plugin marking "injected"
+            if rec_off["headers"].get("x-system-only-compat") == "injected":
+                failures.append("system_only_switch_off: injection happened despite off header")
+            if rec_off["headers"].get("x-thinking-decision") != "relevance_filter|on":
+                failures.append("system_only_switch_off: thinking decision lost when switch off")
 
         # bad_json must not have been forwarded as a valid rewritten body
         for rec in forwarded:
@@ -257,7 +301,8 @@ def main():
         for f_ in failures:
             print(f"  - {f_}")
         sys.exit(1)
-    print(f"PASS: {len(CASES)} decision cases + bad_json + no_messages verified end-to-end")
+    print(f"PASS: {len(CASES)} decision cases + 2 system-only compat cases "
+          f"+ bad_json + no_messages verified end-to-end")
 
 
 if __name__ == "__main__":

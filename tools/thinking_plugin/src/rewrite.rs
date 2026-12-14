@@ -1,9 +1,16 @@
-//! Request-body inspection and rewrite for the thinking decision.
+//! Request-body inspection and rewrite for the thinking decision and the
+//! system-only compatibility injection (NioChat requirements 1 and 2).
 //!
-//! Extracts the first system message, runs the categorizer, and injects
-//! `chat_template_kwargs.enable_thinking` into the request body. Everything
-//! is defensive: the router treats Wasm errors as fatal (fail-closed 500),
-//! so this module never panics and always returns an explicit decision.
+//! Requirement 1: extract the first system message, run the categorizer, and
+//! inject `chat_template_kwargs.enable_thinking` into the request body.
+//! Requirement 2: when `messages` contains no user message at all, the model
+//! chat template raises 'No user query found in messages.' (400); append an
+//! empty user turn so the template guard passes (empty content does not
+//! match the `<tool_response>` prefix condition).
+//!
+//! Everything is defensive: the router treats Wasm errors as fatal
+//! (fail-closed 500), so this module never panics and always returns an
+//! explicit decision.
 
 use serde_json::{json, Value};
 
@@ -12,10 +19,19 @@ use crate::categorizer::{categorize, think_channel};
 /// Response header carrying the decision for debugging/integration checks.
 pub const DECISION_HEADER: &str = "x-thinking-decision";
 
+/// Request header consulted to skip the system-only injection; request
+/// header set on rewritten requests to mark an injected empty user turn.
+pub const COMPAT_HEADER: &str = "x-system-only-compat";
+
 #[derive(Debug)]
 pub enum Decision {
     /// Rewrite the body and report the decision via header.
-    Set { body: Vec<u8>, header: String },
+    Set {
+        body: Vec<u8>,
+        header: String,
+        /// True when an empty user turn was appended (requirement 2).
+        compat_injected: bool,
+    },
     /// Body is not a well-formed chat-completions object; leave it untouched
     /// and let vLLM's own validation report errors.
     PassThrough,
@@ -24,7 +40,9 @@ pub enum Decision {
     Error,
 }
 
-pub fn decide(body: &[u8]) -> Decision {
+/// `compat_disabled` skips the system-only injection (request header
+/// `x-system-only-compat: off`); the thinking decision still applies.
+pub fn decide(body: &[u8], compat_disabled: bool) -> Decision {
     let mut root: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => return Decision::PassThrough,
@@ -42,6 +60,15 @@ pub fn decide(body: &[u8]) -> Decision {
         .find(|m| m.get("role").and_then(Value::as_str) == Some("system"))
         .and_then(|m| content_text(m.get("content")));
 
+    // Requirement 2: no user message at all (and a non-empty conversation;
+    // an empty messages array is left to vLLM's own validation) → the chat
+    // template would raise 'No user query found in messages.'.
+    let compat_injected = !messages.is_empty()
+        && !messages
+            .iter()
+            .any(|m| m.get("role").and_then(Value::as_str) == Some("user"))
+        && !compat_disabled;
+
     let category = categorize(system.as_deref());
     let route = if think_channel(category) { "on" } else { "off" };
 
@@ -55,9 +82,17 @@ pub fn decide(body: &[u8]) -> Decision {
     // Forced override (decision Q4): the decision is the sole authority.
     // `root` is an object here: the `messages` lookup above only succeeds
     // for objects.
-    let kwargs = root
+    let root_obj = root
         .as_object_mut()
-        .expect("root with a messages key is an object")
+        .expect("root with a messages key is an object");
+    if compat_injected {
+        root_obj
+            .get_mut("messages")
+            .and_then(Value::as_array_mut)
+            .expect("messages verified as array above")
+            .push(json!({"role": "user", "content": ""}));
+    }
+    let kwargs = root_obj
         .entry("chat_template_kwargs")
         .or_insert_with(|| json!({}));
     kwargs["enable_thinking"] = json!(route == "on");
@@ -66,6 +101,7 @@ pub fn decide(body: &[u8]) -> Decision {
         Ok(body) => Decision::Set {
             body,
             header: format!("{category}|{route}"),
+            compat_injected,
         },
         Err(_) => Decision::Error,
     }
@@ -140,8 +176,8 @@ mod tests {
             system_msg(json!("你是相关性筛选器，请判断相关性")),
             json!({}),
         );
-        match decide(&body) {
-            Decision::Set { body, header } => {
+        match decide(&body, false) {
+            Decision::Set { body, header, .. } => {
                 assert_eq!(enable_thinking_of(&body), json!(true));
                 assert_eq!(header, "relevance_filter|on");
                 // untouched fields survive
@@ -157,8 +193,8 @@ mod tests {
     #[test]
     fn non_thinking_category_injects_false() {
         let body = body_with(system_msg(json!("代码助手")), json!({}));
-        match decide(&body) {
-            Decision::Set { body, header } => {
+        match decide(&body, false) {
+            Decision::Set { body, header, .. } => {
                 assert_eq!(enable_thinking_of(&body), json!(false));
                 assert_eq!(header, "code_assistant|off");
             }
@@ -174,8 +210,8 @@ mod tests {
         })
         .to_string()
         .into_bytes();
-        match decide(&body) {
-            Decision::Set { body, header } => {
+        match decide(&body, false) {
+            Decision::Set { body, header, .. } => {
                 assert_eq!(enable_thinking_of(&body), json!(false));
                 assert_eq!(header, "no_system|off");
             }
@@ -189,7 +225,7 @@ mod tests {
             system_msg(json!("代码助手")),
             json!({"chat_template_kwargs": {"enable_thinking": true, "other": 1}}),
         );
-        match decide(&body) {
+        match decide(&body, false) {
             Decision::Set { body, .. } => {
                 let v: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(v["chat_template_kwargs"]["enable_thinking"], json!(false));
@@ -211,8 +247,8 @@ mod tests {
             ])),
             json!({}),
         );
-        match decide(&body) {
-            Decision::Set { header, body } => {
+        match decide(&body, false) {
+            Decision::Set { header, body, .. } => {
                 assert_eq!(header, "rag_mode_router|on");
                 assert_eq!(enable_thinking_of(&body), json!(true));
             }
@@ -224,8 +260,8 @@ mod tests {
     fn kb_source_attribution_is_non_thinking_after_update() {
         // 2026-12-08 algorithm update: kb_source_attribution left THINK_CHANNELS.
         let body = body_with(system_msg(json!("你是信息溯源助手")), json!({}));
-        match decide(&body) {
-            Decision::Set { header, body } => {
+        match decide(&body, false) {
+            Decision::Set { header, body, .. } => {
                 assert_eq!(header, "kb_source_attribution|off");
                 assert_eq!(enable_thinking_of(&body), json!(false));
             }
@@ -244,8 +280,8 @@ mod tests {
         })
         .to_string()
         .into_bytes();
-        match decide(&body) {
-            Decision::Set { header, body } => {
+        match decide(&body, false) {
+            Decision::Set { header, body, .. } => {
                 assert_eq!(header, "code_assistant|off");
                 assert_eq!(enable_thinking_of(&body), json!(false));
             }
@@ -255,15 +291,125 @@ mod tests {
 
     #[test]
     fn malformed_json_passes_through() {
-        assert!(matches!(decide(b"not json"), Decision::PassThrough));
-        assert!(matches!(decide(b"[]"), Decision::PassThrough));
-        assert!(matches!(decide(b"{\"messages\": 5}"), Decision::PassThrough));
-        assert!(matches!(decide(b"{}"), Decision::PassThrough));
+        assert!(matches!(decide(b"not json", false), Decision::PassThrough));
+        assert!(matches!(decide(b"[]", false), Decision::PassThrough));
+        assert!(matches!(decide(b"{\"messages\": 5}", false), Decision::PassThrough));
+        assert!(matches!(decide(b"{}", false), Decision::PassThrough));
     }
 
     #[test]
     fn non_object_chat_template_kwargs_passes_through() {
         let body = body_with(system_msg(json!("代码助手")), json!({"chat_template_kwargs": "oops"}));
-        assert!(matches!(decide(&body), Decision::PassThrough));
+        assert!(matches!(decide(&body, false), Decision::PassThrough));
+    }
+
+    // ---- requirement 2: system-only compatibility ----
+
+    fn body_messages(system_only: Value) -> Vec<u8> {
+        json!({"model": "m", "messages": [system_only]})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn system_only_gets_empty_user_appended() {
+        let body = body_messages(system_msg(json!("你是相关性筛选器，请判断相关性。")));
+        match decide(&body, false) {
+            Decision::Set {
+                body,
+                header,
+                compat_injected,
+            } => {
+                assert!(compat_injected);
+                assert_eq!(header, "relevance_filter|on");
+                assert_eq!(enable_thinking_of(&body), json!(true));
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                let msgs = v["messages"].as_array().unwrap();
+                assert_eq!(msgs.len(), 2);
+                assert_eq!(msgs[1], json!({"role": "user", "content": ""}));
+            }
+            other => panic!("expected Set, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn request_with_user_message_is_not_injected() {
+        let body = body_with(system_msg(json!("代码助手")), json!({}));
+        match decide(&body, false) {
+            Decision::Set {
+                compat_injected, body, ..
+            } => {
+                assert!(!compat_injected);
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["messages"].as_array().unwrap().len(), 2);
+            }
+            other => panic!("expected Set, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn compat_header_off_skips_injection_only() {
+        let body = body_messages(system_msg(json!("你是相关性筛选器")));
+        match decide(&body, true) {
+            Decision::Set {
+                body,
+                header,
+                compat_injected,
+            } => {
+                assert!(!compat_injected);
+                // the thinking decision still applies
+                assert_eq!(header, "relevance_filter|on");
+                assert_eq!(enable_thinking_of(&body), json!(true));
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["messages"].as_array().unwrap().len(), 1);
+            }
+            other => panic!("expected Set, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn empty_messages_array_is_left_to_vllm() {
+        let body = json!({"model": "m", "messages": []})
+            .to_string()
+            .into_bytes();
+        match decide(&body, false) {
+            Decision::Set {
+                compat_injected,
+                header,
+                ..
+            } => {
+                assert!(!compat_injected);
+                assert_eq!(header, "no_system|off");
+            }
+            other => panic!("expected Set, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tool_only_conversation_gets_injected() {
+        // Literal rule: any messages array without a user role triggers the
+        // injection, including malformed tool conversations.
+        let body = json!({
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "s"},
+                {"role": "assistant", "content": null,
+                 "tool_calls": [{"id": "1", "type": "function",
+                                 "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "<tool_response>x</tool_response>"},
+            ],
+        })
+        .to_string()
+            .into_bytes();
+        match decide(&body, false) {
+            Decision::Set {
+                compat_injected, body, ..
+            } => {
+                assert!(compat_injected);
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["messages"].as_array().unwrap().len(), 4);
+            }
+            other => panic!("expected Set, got {other:?}"),
+        }
     }
 }
