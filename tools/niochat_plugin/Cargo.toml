@@ -1,11 +1,12 @@
 [package]
-name = "thinking-decision"
+name = "niochat-plugin"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Wasm OnRequest middleware for vLLM Router: system-prompt-based thinking decision"
+description = "Wasm OnRequest middleware for vLLM Router: NioChat custom decisions (thinking + system-only compat)"
 
 [lib]
+name = "niochat"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

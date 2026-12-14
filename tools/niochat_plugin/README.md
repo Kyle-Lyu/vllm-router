@@ -1,10 +1,22 @@
-# thinking_plugin — system-prompt-based thinking decision
+# niochat_plugin — NioChat custom decisions (thinking + system-only compat)
 
 Wasm OnRequest middleware for [vllm-project/router](../../../README.md), loaded via
-`--wasm-middleware`. It inspects `/v1/chat/completions` requests, classifies the
-system prompt with the algorithm reference (`tests/reference/system_category_fast.py`),
-and injects `chat_template_kwargs.enable_thinking` into the request body before it
-reaches any vLLM engine. The router source needs no changes.
+`--wasm-middleware`. Both features are NioChat team requirements; the router
+source needs no changes.
+
+**Requirement 1 — thinking decision**: inspects `/v1/chat/completions` requests,
+classifies the system prompt with the algorithm reference
+(`tests/reference/system_category_fast_forfp8.py`), and injects
+`chat_template_kwargs.enable_thinking` into the request body before it reaches
+any vLLM engine.
+
+**Requirement 2 — system-only compatibility**: when `messages` contains no user
+message at all, the model chat template raises `No user query found in
+messages.` (400). The plugin appends an empty user turn
+(`{"role": "user", "content": ""}`) so the template guard passes. An empty
+`messages` array is left to vLLM's own validation. Skip per request with the
+`x-system-only-compat: off` header; injected requests carry
+`x-system-only-compat: injected`.
 
 Decision semantics (plan: vllm notes `dynamic-thinking-router/vllm-router-thinking-plugin.md`):
 
@@ -21,7 +33,7 @@ Decision semantics (plan: vllm notes `dynamic-thinking-router/vllm-router-thinki
 ## Build
 
 ```bash
-./build.sh        # → thinking_decision.component.wasm
+./build.sh        # → niochat.component.wasm
 ```
 
 Requires the `wasm32-wasip2` Rust target. **The toolchain is pinned to 1.95.0**
@@ -46,7 +58,7 @@ asserts the dataset matches the Python reference (source of truth).
 
 ```bash
 vllm-router \
-  --wasm-middleware /path/thinking_decision.component.wasm \
+  --wasm-middleware /path/niochat.component.wasm \
   --wasm-middleware-routes /v1/chat/completions \
   ...
 ```

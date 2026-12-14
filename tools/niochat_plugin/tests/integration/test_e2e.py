@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""End-to-end integration test: vllm-router + thinking_decision wasm plugin.
+"""End-to-end integration test: vllm-router + niochat wasm plugin.
 
 Boots the mock vLLM backend and the router binary (with --wasm-middleware),
 sends chat-completions cases through the router, and asserts on what the
@@ -9,7 +9,7 @@ backend actually received (forwarded body + decision header).
 Usage:
     python3 tests/integration/test_e2e.py \
         [--router-bin ../../target/release/vllm-router] \
-        [--wasm ../thinking_decision.component.wasm]
+        [--wasm ../niochat.component.wasm]
 """
 
 import argparse
@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))          # tests/integration
-PLUGIN_DIR = os.path.dirname(os.path.dirname(HERE))        # tools/thinking_plugin
+PLUGIN_DIR = os.path.dirname(os.path.dirname(HERE))        # tools/niochat_plugin
 REPO_ROOT = os.path.dirname(os.path.dirname(PLUGIN_DIR))   # vllm_router
 
 MOCK_PORT = 39081
@@ -149,7 +149,7 @@ def main():
     parser.add_argument("--router-bin",
                         default=os.path.join(REPO_ROOT, "target/release/vllm-router"))
     parser.add_argument("--wasm",
-                        default=os.path.join(PLUGIN_DIR, "thinking_decision.component.wasm"))
+                        default=os.path.join(PLUGIN_DIR, "niochat.component.wasm"))
     args = parser.parse_args()
 
     if not os.path.exists(args.router_bin):

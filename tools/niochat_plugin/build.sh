@@ -11,7 +11,7 @@ cargo build --release --target wasm32-wasip2
 target_dir="${CARGO_TARGET_DIR:-target}"
 
 # wit-bindgen + wasm32-wasip2 already emits a component.
-cp -f "$target_dir/wasm32-wasip2/release/thinking_decision.wasm" \
-  ./thinking_decision.component.wasm
+cp -f "$target_dir/wasm32-wasip2/release/niochat.wasm" \
+  ./niochat.component.wasm
 
-echo "Built $(pwd)/thinking_decision.component.wasm"
+echo "Built $(pwd)/niochat.component.wasm"

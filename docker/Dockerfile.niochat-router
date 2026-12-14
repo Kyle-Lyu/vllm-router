@@ -1,11 +1,12 @@
-# Dockerfile for vllm-router + thinking_decision wasm plugin
-# (feat/thinking-wasm-plugin branch; router src/ is untouched v0.1.17).
+# Dockerfile for vllm-router + niochat wasm plugin
+# (feat/niochat-custom-plugin branch; router src/ is untouched v0.1.17).
 #
 # Build from the repo root:
-#   docker build -f docker/Dockerfile.thinking-router -t vllm-router-thinking:<tag> .
+#   docker build -f docker/Dockerfile.niochat-router \
+#   -t artifactory.nioint.com/docker-public/vllm/vllm-router:v0.1.17-niochat .
 #
 # The plugin wasm MUST be built with the toolchain pinned in
-# tools/thinking_plugin/rust-toolchain.toml (1.95.0): the router embeds
+# tools/niochat_plugin/rust-toolchain.toml (1.95.0): the router embeds
 # wasmtime-wasi 36, whose p2 world provides wasi:cli/imports@0.2.6.
 # Components emitted by newer toolchains (e.g. rustc 1.100 -> wasi:cli@0.2.12)
 # fail to instantiate in the router's linker. Bump the pin only together with
@@ -19,10 +20,10 @@ RUN rustup target add wasm32-wasip2
 # Preserve the crate's relative layout: lib.rs references ../../wit
 WORKDIR /build
 COPY wit ./wit
-COPY tools/thinking_plugin ./tools/thinking_plugin
+COPY tools/niochat_plugin ./tools/niochat_plugin
 
 RUN cargo build --release --target wasm32-wasip2 \
-    --manifest-path tools/thinking_plugin/Cargo.toml
+    --manifest-path tools/niochat_plugin/Cargo.toml
 
 # ---- Stage 2: router binary (official builder stage, unchanged) ----
 FROM rustlang/rust:nightly-bookworm AS rust-builder
@@ -56,10 +57,10 @@ RUN chmod +x /usr/local/bin/vllm-router
 
 # The thinking-decision plugin component. Enabled by default via CMD below;
 # deployers passing their own args must add:
-#   --wasm-middleware=/opt/thinking-plugin/thinking_decision.component.wasm
+#   --wasm-middleware=/opt/niochat-plugin/niochat.component.wasm
 COPY --from=plugin-builder \
-    /build/tools/thinking_plugin/target/wasm32-wasip2/release/thinking_decision.wasm \
-    /opt/thinking-plugin/thinking_decision.component.wasm
+    /build/tools/niochat_plugin/target/wasm32-wasip2/release/niochat.wasm \
+    /opt/niochat-plugin/niochat.component.wasm
 
 COPY py_src ./py_src
 COPY pyproject.toml ./
@@ -73,4 +74,4 @@ EXPOSE 8080
 EXPOSE 29000
 
 CMD ["vllm-router", "--host", "0.0.0.0", "--port", "8080", \
-     "--wasm-middleware", "/opt/thinking-plugin/thinking_decision.component.wasm"]
+     "--wasm-middleware", "/opt/niochat-plugin/niochat.component.wasm"]
