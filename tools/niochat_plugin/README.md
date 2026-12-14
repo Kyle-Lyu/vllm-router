@@ -18,7 +18,7 @@ messages.` (400). The plugin appends an empty user turn
 `x-system-only-compat: off` header; injected requests carry
 `x-system-only-compat: injected`.
 
-Decision semantics (plan: vllm notes `dynamic-thinking-router/vllm-router-thinking-plugin.md`):
+Decision semantics (plan: vllm notes `dynamic-thinking-router/vllm-router-niochat-plugin.md`):
 
 - first `role=="system"` message wins; `content` may be a string or a list of parts
   (all `type=="text"` parts joined with `\n`);
