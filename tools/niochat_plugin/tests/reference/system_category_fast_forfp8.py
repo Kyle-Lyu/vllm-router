@@ -7,16 +7,14 @@ from typing import Optional
 
 
 THINK_CHANNELS = frozenset({
-    'rag_answer_expert',
-    'relevance_filter',
-    'rag_mode_router',
     'office_scene_router',
+    'query_rewrite_feishu',
 })
 
 
 def e3_route(channel: str) -> str:
     """Return '思考' for configured categories, otherwise '非思考'."""
-    return '思考' if channel in THINK_CHANNELS else '非思考'
+    return '非思考' if channel in THINK_CHANNELS else '思考'
 
 
 def system_prompt_route(system_prompt: Optional[str]) -> str:

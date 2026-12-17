@@ -22,8 +22,10 @@ Decision semantics (plan: vllm notes `dynamic-thinking-router/vllm-router-niocha
 
 - first `role=="system"` message wins; `content` may be a string or a list of parts
   (all `type=="text"` parts joined with `\n`);
-- thinking-channel categories → `enable_thinking: true`; everything else, including
-  a missing system prompt → `false` (forced override of any client-supplied value);
+- per the 2026-12-17 algorithm reference update: categories on the reference's
+  non-thinking list (`office_scene_router`, `query_rewrite_feishu`) →
+  `enable_thinking: false`; every other category, including a missing system
+  prompt → `true` (forced override of any client-supplied value);
 - malformed JSON / missing `messages` / non-object `chat_template_kwargs` → request
   passes through untouched (vLLM validation reports errors);
 - the plugin never rejects and never panics (the router fails closed on Wasm errors);

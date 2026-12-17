@@ -192,18 +192,20 @@ mod tests {
 
     #[test]
     fn non_thinking_category_injects_false() {
-        let body = body_with(system_msg(json!("代码助手")), json!({}));
+        let body = body_with(system_msg(json!("场景分类器")), json!({}));
         match decide(&body, false) {
             Decision::Set { body, header, .. } => {
                 assert_eq!(enable_thinking_of(&body), json!(false));
-                assert_eq!(header, "code_assistant|off");
+                assert_eq!(header, "office_scene_router|off");
             }
             other => panic!("expected Set, got {other:?}"),
         }
     }
 
     #[test]
-    fn missing_system_forces_thinking_off() {
+    fn missing_system_routes_to_thinking() {
+        // 2026-12-17 algorithm update: no_system is not on the reference's
+        // non-thinking list, so it routes to thinking.
         let body = json!({
             "model": "m",
             "messages": [{"role": "user", "content": "hi"}],
@@ -212,8 +214,8 @@ mod tests {
         .into_bytes();
         match decide(&body, false) {
             Decision::Set { body, header, .. } => {
-                assert_eq!(enable_thinking_of(&body), json!(false));
-                assert_eq!(header, "no_system|off");
+                assert_eq!(enable_thinking_of(&body), json!(true));
+                assert_eq!(header, "no_system|on");
             }
             other => panic!("expected Set, got {other:?}"),
         }
@@ -222,7 +224,7 @@ mod tests {
     #[test]
     fn forces_override_of_client_value() {
         let body = body_with(
-            system_msg(json!("代码助手")),
+            system_msg(json!("Query 改写器")),
             json!({"chat_template_kwargs": {"enable_thinking": true, "other": 1}}),
         );
         match decide(&body, false) {
@@ -257,13 +259,14 @@ mod tests {
     }
 
     #[test]
-    fn kb_source_attribution_is_non_thinking_after_update() {
-        // 2026-12-08 algorithm update: kb_source_attribution left THINK_CHANNELS.
+    fn kb_source_attribution_routes_to_thinking() {
+        // 2026-12-17 algorithm update: kb_source_attribution is not on the
+        // reference's non-thinking list, so it routes to thinking.
         let body = body_with(system_msg(json!("你是信息溯源助手")), json!({}));
         match decide(&body, false) {
             Decision::Set { header, body, .. } => {
-                assert_eq!(header, "kb_source_attribution|off");
-                assert_eq!(enable_thinking_of(&body), json!(false));
+                assert_eq!(header, "kb_source_attribution|on");
+                assert_eq!(enable_thinking_of(&body), json!(true));
             }
             other => panic!("expected Set, got {other:?}"),
         }
@@ -275,15 +278,15 @@ mod tests {
             "model": "m",
             "messages": [
                 {"role": "system", "content": "代码助手"},
-                {"role": "system", "content": "你是相关性筛选器"},
+                {"role": "system", "content": "场景分类器"},
             ],
         })
         .to_string()
         .into_bytes();
         match decide(&body, false) {
             Decision::Set { header, body, .. } => {
-                assert_eq!(header, "code_assistant|off");
-                assert_eq!(enable_thinking_of(&body), json!(false));
+                assert_eq!(header, "code_assistant|on");
+                assert_eq!(enable_thinking_of(&body), json!(true));
             }
             other => panic!("expected Set, got {other:?}"),
         }
@@ -379,7 +382,7 @@ mod tests {
                 ..
             } => {
                 assert!(!compat_injected);
-                assert_eq!(header, "no_system|off");
+                assert_eq!(header, "no_system|on");
             }
             other => panic!("expected Set, got {other:?}"),
         }

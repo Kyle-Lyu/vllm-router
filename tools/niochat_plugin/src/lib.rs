@@ -12,9 +12,10 @@
 //!
 //! Behavior (plan §5, decisions §9):
 //! - only `/v1/chat/completions` is handled; any other path passes through;
-//! - thinking-channel categories inject `enable_thinking = true`, everything
-//!   else (including a missing system prompt) injects `false` (forced
-//!   override);
+//! - per the 2026-12-17 algorithm update, only the categories on the
+//!   reference's non-thinking list (office_scene_router, query_rewrite_feishu)
+//!   inject `enable_thinking = false`; every other category — including a
+//!   missing system prompt — injects `true` (forced override);
 //! - malformed JSON or a missing/invalid `messages` field passes through
 //!   untouched so vLLM's own validation reports errors;
 //! - the plugin never rejects and never panics: the router fails closed on

@@ -43,30 +43,30 @@ CASES = [
     (
         "non_thinking",
         {"model": "mock-model", "messages": [
-            {"role": "system", "content": "代码助手 CodeSight"},
+            {"role": "system", "content": "场景分类器"},
             {"role": "user", "content": "q"}]},
-        False, "code_assistant|off",
+        False, "office_scene_router|off",
     ),
     (
-        "no_system_forces_off",
+        "no_system_thinks",
         {"model": "mock-model", "messages": [{"role": "user", "content": "q"}]},
-        False, "no_system|off",
+        True, "no_system|on",
     ),
     (
-        "empty_system_is_freeform_off",
+        "empty_system_is_freeform_on",
         {"model": "mock-model", "messages": [
             {"role": "system", "content": ""},
             {"role": "user", "content": "q"}]},
-        False, "freeform_other|off",
+        True, "freeform_other|on",
     ),
     (
         "forced_override_of_client_value",
         {"model": "mock-model",
          "messages": [
-             {"role": "system", "content": "代码助手"},
+             {"role": "system", "content": "Query 改写器"},
              {"role": "user", "content": "q"}],
          "chat_template_kwargs": {"enable_thinking": True, "foo": 1}},
-        False, "code_assistant|off",
+        False, "query_rewrite_feishu|off",
     ),
     (
         "list_content_text_parts_joined",
@@ -79,19 +79,19 @@ CASES = [
         True, "rag_mode_router|on",
     ),
     (
-        "kb_source_attribution_off_after_update",
+        "kb_source_attribution_on_after_1217",
         {"model": "mock-model", "messages": [
             {"role": "system", "content": "你是信息溯源助手"},
             {"role": "user", "content": "q"}]},
-        False, "kb_source_attribution|off",
+        True, "kb_source_attribution|on",
     ),
     (
         "first_system_wins",
         {"model": "mock-model", "messages": [
             {"role": "system", "content": "代码助手"},
-            {"role": "system", "content": "你是相关性筛选器"},
+            {"role": "system", "content": "场景分类器"},
             {"role": "user", "content": "q"}]},
-        False, "code_assistant|off",
+        True, "code_assistant|on",
     ),
     (
         "other_fields_preserved",
@@ -99,7 +99,7 @@ CASES = [
             {"role": "system", "content": "场景分类器"},
             {"role": "user", "content": "q"}],
          "temperature": 0.42, "max_tokens": 77, "stream": False},
-        True, "office_scene_router|on",
+        False, "office_scene_router|off",
     ),
 ]
 

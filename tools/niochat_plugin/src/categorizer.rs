@@ -4,30 +4,27 @@
 //! Fidelity rules (see plan §5.4):
 //! - the prefix slice is **chars**, not bytes (`system_prompt[:5000]`);
 //! - the if-chain order is first-match-wins and must stay identical;
-//! - category strings and the THINK_CHANNELS set are verbatim.
+//! - category strings are verbatim; the reference's channel list members are
+//!   verbatim, but since the 2026-12-17 update its semantics are inverted:
+//!   members route to non-thinking, every other category routes to thinking.
 
 /// Number of leading characters of the system prompt the reference inspects.
 pub const MAX_PREFIX_CHARS: usize = 5000;
 
-/// Categories routed to thinking mode (reference: THINK_CHANNELS,
-/// algorithm update 2026-12-08 `system_category_fast_forfp8.py`:
-/// kb_source_attribution out, rag_mode_router in).
-const THINK_CHANNELS: [&str; 4] = [
-    "rag_answer_expert",
-    "relevance_filter",
-    "rag_mode_router",
-    "office_scene_router",
-];
+/// Categories routed to non-thinking mode (reference: THINK_CHANNELS in the
+/// 2026-12-17 algorithm update; the reference's list membership semantics
+/// inverted, so the port negates the lookup).
+const NO_THINK_CHANNELS: [&str; 2] = ["office_scene_router", "query_rewrite_feishu"];
 
 /// True when the category routes to thinking mode (reference: e3_route).
 pub fn think_channel(category: &str) -> bool {
-    THINK_CHANNELS.contains(&category)
+    !NO_THINK_CHANNELS.contains(&category)
 }
 
 /// Classify a system prompt (reference: prompt_categorizer + e3_route).
 ///
-/// `None` (no system prompt) yields `"no_system"`, which is not a thinking
-/// channel: requests without a system prompt force thinking off.
+/// `None` (no system prompt) yields `"no_system"`, which routes to thinking
+/// per the 2026-12-17 reference update.
 pub fn categorize(system_prompt: Option<&str>) -> &'static str {
     let Some(prompt) = system_prompt else {
         return "no_system";
@@ -147,9 +144,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn none_is_no_system_and_not_thinking() {
+    fn none_is_no_system_and_thinks() {
         assert_eq!(categorize(None), "no_system");
-        assert!(!think_channel("no_system"));
+        assert!(think_channel("no_system"));
     }
 
     #[test]
@@ -158,12 +155,12 @@ mod tests {
     }
 
     #[test]
-    fn thinking_channels_route_on() {
-        for c in THINK_CHANNELS {
-            assert!(think_channel(c), "{c} must route to thinking");
+    fn off_list_channels_route_off() {
+        for c in NO_THINK_CHANNELS {
+            assert!(!think_channel(c), "{c} must route to non-thinking");
         }
-        assert!(!think_channel("primary_agent"));
-        assert!(!think_channel("freeform_other"));
+        assert!(think_channel("primary_agent"));
+        assert!(think_channel("freeform_other"));
     }
 
     #[test]
