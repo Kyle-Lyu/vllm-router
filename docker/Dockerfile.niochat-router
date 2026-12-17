@@ -36,6 +36,11 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
+# Cap cargo parallelism: the default job count equals the core count, and on
+# high-core build machines a cold build exhausts the container's file-descriptor
+# limit ("Too many open files", os error 24).
+ENV CARGO_BUILD_JOBS=32
+
 # Copy Rust source files (wit/ is required by wasmtime bindgen in wasm_middleware)
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
